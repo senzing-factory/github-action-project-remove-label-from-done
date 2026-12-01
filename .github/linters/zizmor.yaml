@@ -1,0 +1,14 @@
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        "*": hash-pin
+        "senzing-factory/*": ref-pin
+  # `uses: ./` is the point of this workflow: it tests the action in THIS
+  # commit. zizmor's suggested `$/` resolves to the workflow's repository and
+  # ref, so on a fork pull request the job would exercise the base repository's
+  # action instead of the one under review -- a self-test that proves nothing,
+  # which is why zizmor marks that fix unsafe.
+  self-repository:
+    ignore:
+      - project-remove-label-from-done-test.yaml

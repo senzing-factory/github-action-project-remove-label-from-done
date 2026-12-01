@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+#
+# Stand-in for `gh`, so the sweep can be driven end to end with no network and
+# no credentials. Put the directory holding this file first on PATH under the
+# name `gh`; it answers the four subcommands the sweep uses from fixture files
+# in ${STUB_DIR} and records every call in ${STUB_DIR}/calls.log.
+#
+#   project-list.out / .rc              `gh project list`
+#   item-list[-<board>].out / .rc       `gh project item-list <board>`
+#   <any of the above>.err              written to stderr, even when .rc is 0
+#   issue-view[-<number>].out / .rc     `gh issue view <number>`
+#   issue-edit[-<number>].rc            `gh issue edit <number>`
+#
+# STUB_RECORD_TOKEN, when set, logs the GH_TOKEN each call saw.
+#
+# A missing .out is empty and a missing .rc is 0. STUB_EXPECT_TOKEN, when set,
+# makes each call record token-match=yes|no rather than the token itself: that
+# is what proves the action derived GH_TOKEN_<ORG> from its `org` input.
+
+set -u
+
+logCall() { printf '%s\n' "$*" >>"${STUB_DIR}/calls.log"; }
+
+if [ -n "${STUB_RECORD_TOKEN:-}" ]; then
+  logCall "token=${GH_TOKEN:-(unset)}"
+fi
+
+if [ -n "${STUB_EXPECT_TOKEN:-}" ]; then
+  if [ "${GH_TOKEN:-}" = "${STUB_EXPECT_TOKEN}" ]; then
+    logCall "token-match=yes"
+  else
+    logCall "token-match=no"
+  fi
+fi
+
+emit() {
+  local base="$1" alt="$2"
+  local out="${STUB_DIR}/${base}.out" rc="${STUB_DIR}/${base}.rc"
+  local err="${STUB_DIR}/${base}.err"
+  [ -f "${STUB_DIR}/${alt}.out" ] && out="${STUB_DIR}/${alt}.out"
+  [ -f "${STUB_DIR}/${alt}.rc" ] && rc="${STUB_DIR}/${alt}.rc"
+  [ -f "${STUB_DIR}/${alt}.err" ] && err="${STUB_DIR}/${alt}.err"
+  # A `.err` alongside a zero `.rc` is the real gh behavior the sweep has to
+  # survive: advisory output on stderr while the command succeeds.
+  [ -f "$err" ] && cat "$err" >&2
+  [ -f "$out" ] && cat "$out"
+  [ -f "$rc" ] && exit "$(cat "$rc")"
+  exit 0
+}
+
+argAfter() {
+  local want="$1"
+  shift
+  while [ $# -gt 0 ]; do
+    [ "$1" = "$want" ] && { printf '%s' "${2:-}"; return; }
+    shift
+  done
+}
+
+case "${1:-} ${2:-}" in
+  "project list")
+    logCall "project list $*"
+    emit project-list project-list
+    ;;
+  "project item-list")
+    logCall "project item-list $*"
+    emit item-list "item-list-${3:-}"
+    ;;
+  "issue view")
+    logCall "issue view $*"
+    emit issue-view "issue-view-${3:-}"
+    ;;
+  "issue edit")
+    logCall "issue edit ${3:-} repo=$(argAfter --repo "$@") remove-label=$(argAfter --remove-label "$@")"
+    emit issue-edit "issue-edit-${3:-}"
+    ;;
+  *)
+    logCall "UNEXPECTED $*"
+    echo "stub-gh: unexpected invocation: $*" >&2
+    exit 64
+    ;;
+esac

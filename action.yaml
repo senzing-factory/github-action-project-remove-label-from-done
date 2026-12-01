@@ -1,0 +1,65 @@
+name: Project Remove Label From Done
+description: Remove a label from every issue sitting in a project board's Done column.
+author: support@senzing.com
+
+inputs:
+  org:
+    description: Organization whose project boards are swept.
+    required: true
+  label:
+    description: Label to remove from issues in Done.
+    default: "triage"
+  limit:
+    description: Items per board and boards per organization. A board holding more is reported as truncated rather than quietly half-swept.
+    default: "1000"
+  apply:
+    description: Remove labels. Any value but "true" or "false" is an error, so a typo cannot read as a dry run.
+    default: "false"
+  token:
+    description: Token for `org` with read on projects and write on issues.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # Values reach the script through `env:` and never through `${{ }}`
+    # interpolation into `run:`, so an input is never shell code. `token` is
+    # placed in the environment the same way for the same reason, and is never
+    # written to a file or passed on a command line.
+    - name: Remove the label from issues in Done
+      env:
+        INPUT_APPLY: ${{ inputs.apply }}
+        INPUT_LABEL: ${{ inputs.label }}
+        INPUT_LIMIT: ${{ inputs.limit }}
+        INPUT_ORG: ${{ inputs.org }}
+        INPUT_TOKEN: ${{ inputs.token }}
+      shell: bash
+      run: |
+        set -euo pipefail
+
+        # The script reads one token per organization from GH_TOKEN_<ORG>, so
+        # the variable NAME is derived from the `org` input here. Hardcoding a
+        # name would tie this action to one organization, which is the thing it
+        # exists not to do.
+        if [[ ! "${INPUT_ORG}" =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ ]]; then
+          echo "[ERROR] org '${INPUT_ORG}' is not a GitHub organization name" >&2
+          exit 1
+        fi
+        token_var="GH_TOKEN_$(printf '%s' "${INPUT_ORG}" | tr '[:lower:]-' '[:upper:]_')"
+        # gh stderr is echoed on failure now; secrets.* is masked for us, a
+        # literal passed by a caller is not.
+        echo "::add-mask::${INPUT_TOKEN}"
+        export "${token_var}=${INPUT_TOKEN}"
+
+        args=(--org "${INPUT_ORG}" --label "${INPUT_LABEL}" --limit "${INPUT_LIMIT}")
+        case "${INPUT_APPLY}" in
+          true) args+=(--apply) ;;
+          false) ;;
+          *) echo "[ERROR] apply must be 'true' or 'false', got '${INPUT_APPLY}'" >&2; exit 1 ;;
+        esac
+
+        bash "${GITHUB_ACTION_PATH}/project-remove-label-from-done.sh" "${args[@]}"
+
+branding:
+  icon: tag
+  color: purple

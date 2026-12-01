@@ -1,0 +1,30 @@
+{
+  "version": "0.2",
+  "language": "en",
+  "words": [
+    "CCLA",
+    "CODEOWNER",
+    "cooldown",
+    "DavidAnson",
+    "dirname",
+    "esac",
+    "esbenp",
+    "euo",
+    "gsub",
+    "ICLA",
+    "keepachangelog",
+    "kernelsam",
+    "markdownlint",
+    "mktemp",
+    "pipefail",
+    "Reqs",
+    "Senzing",
+    "shellcheck",
+    "stackoverflow",
+    "startswith",
+    "sweepable",
+    "uppercased",
+    "zizmor"
+  ],
+  "ignorePaths": [".git/**"]
+}

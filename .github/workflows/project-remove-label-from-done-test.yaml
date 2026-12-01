@@ -1,0 +1,125 @@
+name: Test project remove label from done
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  # The sweep's guards are where the value is: an organization whose token has
+  # lost `issues: write` must turn the run red rather than report a green run
+  # that changed nothing. The suite drives the script against a stubbed `gh`,
+  # so it needs no network, no credentials and no board to point at.
+  test-unit:
+    name: "Unit: sweep behavior against a stubbed gh"
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run the test suite
+        run: tests/run-tests.sh
+
+  # End to end through the composite action, so action.yaml's own wiring is
+  # covered rather than only the script's: the `apply` mapping, resolution of
+  # $GITHUB_ACTION_PATH, and the GH_TOKEN_<ORG> variable name derived from the
+  # `org` input. That derivation is the part a unit test cannot reach, and
+  # getting it wrong gives a sweep that silently finds no token.
+  test-action:
+    name: "Action: wiring, token name derivation and the apply mapping"
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      STUB_DIR: /tmp/project-remove-label-from-done
+      STUB_EXPECT_TOKEN: example-token
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Put the stubbed gh on PATH and write its fixtures
+        run: |
+          set -euo pipefail
+          mkdir -p "${STUB_DIR}/bin"
+          ln -sf "${GITHUB_WORKSPACE}/tests/stub-gh" "${STUB_DIR}/bin/gh"
+          : >"${STUB_DIR}/calls.log"
+          cat >"${STUB_DIR}/project-list.out" <<'JSON'
+          {"projects":[{"number":7,"title":"Devops"}],"totalCount":1}
+          JSON
+          cat >"${STUB_DIR}/item-list.out" <<'JSON'
+          {"items":[{"status":"Done","content":{"type":"Issue","repository":"example-sub-org/widget","number":10}}],"totalCount":1}
+          JSON
+          cat >"${STUB_DIR}/issue-view.out" <<'JSON'
+          {"labels":[{"name":"triage"}]}
+          JSON
+          echo "${STUB_DIR}/bin" >>"${GITHUB_PATH}"
+          echo "STUB_DIR=${STUB_DIR}" >>"${GITHUB_ENV}"
+          echo "STUB_EXPECT_TOKEN=${STUB_EXPECT_TOKEN}" >>"${GITHUB_ENV}"
+
+      - name: Sweep with apply true
+        uses: ./
+        with:
+          apply: "true"
+          org: example-sub-org
+          token: example-token
+
+      - name: Assert the label was removed under the derived token name
+        run: |
+          set -euo pipefail
+          cat "${STUB_DIR}/calls.log"
+          grep -qF 'issue edit 10 repo=example-sub-org/widget remove-label=triage' "${STUB_DIR}/calls.log"
+          grep -qF 'token-match=yes' "${STUB_DIR}/calls.log"
+          ! grep -qF 'token-match=no' "${STUB_DIR}/calls.log"
+
+      - name: Reset the recorded calls
+        run: ': >"${STUB_DIR}/calls.log"'
+
+      - name: Sweep without apply
+        uses: ./
+        with:
+          org: example-sub-org
+          token: example-token
+
+      - name: Assert the default changed nothing
+        run: |
+          set -euo pipefail
+          cat "${STUB_DIR}/calls.log"
+          grep -qF 'issue view 10' "${STUB_DIR}/calls.log"
+          ! grep -qF 'issue edit' "${STUB_DIR}/calls.log"
+
+      # A misspelled boolean must fail rather than fall through to a dry run,
+      # which would be a green daily sweep that removes no labels at all.
+      - name: Sweep with an apply value that is neither true nor false
+        continue-on-error: true
+        id: bad-apply
+        uses: ./
+        with:
+          apply: "True"
+          org: example-sub-org
+          token: example-token
+
+      - name: Assert the bad apply value was rejected
+        env:
+          OUTCOME: ${{ steps.bad-apply.outcome }}
+        run: |
+          set -euo pipefail
+          [ "${OUTCOME}" = "failure" ] || {
+            echo "[ERROR] apply: 'True' was accepted (outcome ${OUTCOME})" >&2
+            exit 1
+          }
